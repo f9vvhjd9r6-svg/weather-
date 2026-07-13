@@ -1,0 +1,1147 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AR Weather Bomb Battle: Choose Your Card!</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts & Font Awesome Icons -->
+    <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;600;700&family=Fredoka:wght@400;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <!-- MediaPipe Hands -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        body {
+            font-family: 'Fredoka', 'Chakra Petch', sans-serif;
+            overflow-x: hidden;
+            background: radial-gradient(circle, #1e293b 0%, #0f172a 100%);
+        }
+        .weather-card {
+            perspective: 1000px;
+        }
+        .card-inner {
+            transition: transform 0.6s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            transform-style: preserve-3d;
+        }
+        .card-flipped {
+            transform: rotateY(180deg);
+        }
+        .card-front, .card-back {
+            backface-visibility: hidden;
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+        .card-back {
+            transform: rotateY(180deg);
+        }
+        /* Glassmorphism for AR Overlay */
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.5);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        /* Custom Keyframe Animations */
+        @keyframes bounce-slow {
+            0%, 100% { transform: translateY(0); }
+            50% { transform: translateY(-10px); }
+        }
+        .animate-bounce-slow {
+            animation: bounce-slow 3s infinite ease-in-out;
+        }
+        /* Target Cursor styling */
+        .ar-cursor {
+            pointer-events: none;
+            transition: transform 0.1s ease-out;
+        }
+    </style>
+</head>
+<body class="text-white min-h-screen flex flex-col justify-between">
+
+    <!-- TOP BAR & STATUS DISPLAY -->
+    <header class="p-4 glass-panel flex flex-wrap justify-between items-center z-10 gap-3">
+        <div class="flex items-center gap-3">
+            <span class="text-3xl animate-bounce-slow">🌦️</span>
+            <div>
+                <h1 class="text-xl md:text-2xl font-bold bg-gradient-to-r from-yellow-400 via-pink-400 to-blue-400 bg-clip-text text-transparent">
+                    AR Weather Bomb Battle!
+                </h1>
+                <p class="text-xs text-gray-300">Choose Your Card & Learn English (4 Choices Mode)</p>
+            </div>
+        </div>
+        
+        <!-- Controls & Camera Indicator -->
+        <div class="flex items-center gap-4">
+            <div class="flex items-center gap-2 bg-slate-800 px-3 py-1.5 rounded-full border border-slate-700">
+                <span id="camera-status-dot" class="w-2.5 h-2.5 bg-red-500 rounded-full animate-pulse"></span>
+                <span id="camera-status-text" class="text-xs text-slate-300">ไม่ได้เชื่อมต่อกล้อง (ใช้คลิกแทนได้)</span>
+                <button onclick="initARCamera()" class="ml-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs px-2 py-1 rounded transition-all">
+                    เปิดกล้อง
+                </button>
+            </div>
+            <button onclick="resetGame()" class="bg-rose-600 hover:bg-rose-500 text-white px-3 py-1.5 rounded-lg text-sm transition-all flex items-center gap-1.5 shadow-lg">
+                <i class="fas fa-redo"></i> รีเซ็ตเกม
+            </button>
+        </div>
+    </header>
+
+    <!-- MAIN INTERACTIVE LAYOUT -->
+    <main class="flex-grow grid grid-cols-1 xl:grid-cols-4 p-4 gap-4 max-w-[1800px] mx-auto w-full">
+        
+        <!-- SIDEBAR: SCOREBOARD & TEAM STATUS -->
+        <div class="xl:col-span-1 flex flex-col gap-4">
+            
+            <!-- Turn Indicator & Guide -->
+            <div id="turn-banner" class="p-5 rounded-2xl border-2 transition-all duration-300 text-center glass-panel shadow-2xl relative overflow-hidden">
+                <div class="absolute -top-10 -right-10 w-24 h-24 bg-white/10 rounded-full blur-xl pointer-events-none"></div>
+                <p class="text-xs tracking-wider uppercase opacity-80 mb-1">รอบของทีม (Active Team)</p>
+                <h2 id="current-team-display" class="text-3xl font-extrabold text-blue-400 drop-shadow">
+                    🔵 Team Blue
+                </h2>
+                <!-- Action Suggestion -->
+                <div class="mt-4 text-xs text-slate-300 bg-slate-950/40 p-2.5 rounded-lg border border-white/5 space-y-1">
+                    <p class="font-semibold text-yellow-400"><i class="fas fa-hand-paper"></i> ท่าทางควบคุม AR ด้วยมือ:</p>
+                    <p>☝️ ชี้เพื่อเลือกการ์ด | ✊ กำมือเพื่อเปิด | 🖐️ แบเพื่อกลับหน้าหลัก</p>
+                </div>
+            </div>
+
+            <!-- Team Scores -->
+            <div class="glass-panel p-5 rounded-2xl flex-grow space-y-4">
+                <h3 class="text-lg font-semibold flex items-center gap-2 border-b border-slate-700 pb-2">
+                    <i class="fas fa-trophy text-yellow-400"></i> คะแนนทีม (Scoreboard)
+                </h3>
+                
+                <!-- Blue Team -->
+                <div id="team-card-blue" class="flex items-center justify-between p-3.5 rounded-xl border border-blue-500/30 bg-blue-950/20 transition-all duration-300">
+                    <div class="flex items-center gap-3">
+                        <div class="w-4 h-4 bg-blue-500 rounded-full shadow-lg shadow-blue-500/50"></div>
+                        <span class="font-bold text-blue-200">Team Blue</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <span id="score-blue" class="text-2xl font-black text-blue-400">50</span>
+                        <span id="shield-blue" class="hidden text-xs bg-sky-500/30 text-sky-300 border border-sky-400 px-1.5 py-0.5 rounded-full"><i class="fas fa-shield-alt"></i></span>
+                    </div>
+                </div>
+
+                <!-- Red Team -->
+                <div id="team-card-red" class="flex items-center justify-between p-3.5 rounded-xl border border-red-500/30 bg-red-950/20 transition-all duration-300">
+                    <div class="flex items-center gap-3">
+                        <div class="w-4 h-4 bg-red-500 rounded-full shadow-lg shadow-red-500/50"></div>
+                        <span class="font-bold text-red-200">Team Red</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <span id="score-red" class="text-2xl font-black text-red-400">50</span>
+                        <span id="shield-red" class="hidden text-xs bg-rose-500/30 text-rose-300 border border-rose-400 px-1.5 py-0.5 rounded-full"><i class="fas fa-shield-alt"></i></span>
+                    </div>
+                </div>
+
+                <!-- Green Team -->
+                <div id="team-card-green" class="flex items-center justify-between p-3.5 rounded-xl border border-emerald-500/30 bg-emerald-950/20 transition-all duration-300">
+                    <div class="flex items-center gap-3">
+                        <div class="w-4 h-4 bg-emerald-500 rounded-full shadow-lg shadow-emerald-500/50"></div>
+                        <span class="font-bold text-emerald-200">Team Green</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <span id="score-green" class="text-2xl font-black text-emerald-400">50</span>
+                        <span id="shield-green" class="hidden text-xs bg-emerald-500/30 text-emerald-300 border border-emerald-400 px-1.5 py-0.5 rounded-full"><i class="fas fa-shield-alt"></i></span>
+                    </div>
+                </div>
+
+                <!-- Yellow Team -->
+                <div id="team-card-yellow" class="flex items-center justify-between p-3.5 rounded-xl border border-yellow-500/30 bg-yellow-950/20 transition-all duration-300">
+                    <div class="flex items-center gap-3">
+                        <div class="w-4 h-4 bg-yellow-500 rounded-full shadow-lg shadow-yellow-500/50"></div>
+                        <span class="font-bold text-yellow-200">Team Yellow</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <span id="score-yellow" class="text-2xl font-black text-yellow-400">50</span>
+                        <span id="shield-yellow" class="hidden text-xs bg-yellow-500/30 text-yellow-300 border border-yellow-400 px-1.5 py-0.5 rounded-full"><i class="fas fa-shield-alt"></i></span>
+                    </div>
+                </div>
+
+                <!-- Logs Feed -->
+                <div class="mt-4">
+                    <p class="text-xs font-semibold text-slate-400 mb-2 uppercase">ประวัติการเล่น (Game Feed)</p>
+                    <div id="logs-container" class="h-[120px] overflow-y-auto space-y-1.5 text-xs text-slate-300 bg-slate-950/50 p-2.5 rounded-xl border border-slate-800 scrollbar-thin">
+                        <div class="text-gray-400 italic">รอเริ่มเปิดการ์ดใบแรก...</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- CENTER: AR GAME BOARD -->
+        <div class="xl:col-span-3 flex flex-col relative rounded-3xl overflow-hidden shadow-2xl border border-slate-700/50 min-h-[500px] md:min-h-[650px] bg-slate-950">
+            
+            <!-- Camera Feed (AR Background) -->
+            <video id="webcam" class="absolute inset-0 w-full h-full object-cover opacity-40 scale-x-[-1]" autoplay playsinline muted></video>
+            
+            <!-- Hand Tracking Canvas Overlay -->
+            <canvas id="hand-canvas" class="absolute inset-0 w-full h-full object-cover scale-x-[-1] pointer-events-none z-10"></canvas>
+            
+            <!-- Game Overlay: Floating Clouds / Weather Animations -->
+            <div class="absolute inset-0 pointer-events-none overflow-hidden z-0">
+                <div class="absolute top-10 left-10 text-4xl opacity-10 animate-pulse duration-1000">☁️</div>
+                <div class="absolute bottom-20 right-20 text-5xl opacity-15 animate-bounce-slow">🌤️</div>
+                <div class="absolute top-1/3 right-10 text-4xl opacity-10 animate-pulse">🌬️</div>
+            </div>
+
+            <!-- Virtual Hand Cursor (AR Navigation Target) -->
+            <div id="gesture-cursor" class="ar-cursor absolute w-8 h-8 rounded-full border-2 border-yellow-400 bg-yellow-400/30 z-50 flex items-center justify-center transform -translate-x-1/2 -translate-y-1/2 opacity-0 pointer-events-none">
+                <div class="w-2 h-2 bg-yellow-400 rounded-full"></div>
+            </div>
+
+            <!-- The Grid of 40 Cards -->
+            <div class="absolute inset-0 z-20 overflow-y-auto p-4 md:p-6 flex flex-col justify-between">
+                <div>
+                    <!-- Grid Header -->
+                    <div class="flex justify-between items-center mb-4 bg-slate-900/75 p-3 rounded-xl backdrop-blur border border-slate-700/50">
+                        <span class="text-sm md:text-base font-bold text-slate-100 flex items-center gap-2">
+                            <i class="fas fa-th-large text-indigo-400"></i> กระดานการ์ดสภาพอากาศ (40 Cards Board)
+                        </span>
+                        <div class="flex flex-wrap gap-1.5 justify-end">
+                            <span class="text-[10px] md:text-xs bg-slate-800 text-slate-300 px-2 py-0.5 md:py-1 rounded-full flex items-center gap-1">
+                                🌦️ คำถาม x25
+                            </span>
+                            <span class="text-[10px] md:text-xs bg-green-900/40 text-green-300 border border-green-700/30 px-2 py-0.5 md:py-1 rounded-full flex items-center gap-1">
+                                🍀 Lucky x5
+                            </span>
+                            <span class="text-[10px] md:text-xs bg-rose-900/40 text-rose-300 border border-rose-700/30 px-2 py-0.5 md:py-1 rounded-full flex items-center gap-1">
+                                💣 Bomb x5
+                            </span>
+                            <span class="text-[10px] md:text-xs bg-purple-900/40 text-purple-300 border border-purple-700/30 px-2 py-0.5 md:py-1 rounded-full flex items-center gap-1">
+                                🌟 Special x5
+                            </span>
+                        </div>
+                    </div>
+
+                    <!-- Cards Container -->
+                    <div id="cards-grid" class="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-8 gap-3">
+                        <!-- Javascript will dynamically inject 40 card elements here -->
+                    </div>
+                </div>
+
+                <!-- Footer hints -->
+                <div class="mt-4 bg-slate-950/70 p-2 rounded-lg text-center text-xs text-slate-400 backdrop-blur border border-slate-800">
+                    <span class="text-yellow-400 font-bold"><i class="fas fa-info-circle"></i> เทคนิค:</span> คลิกสัมผัสบนการ์ดโดยตรงเพื่อความรวดเร็ว หรือเชื่อมต่อกล้องหน้าแล้วโบกมือชี้เพื่อเล่นแบบล้ำๆ!
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- FLOATING QUESTION MODAL (WITH 4 CHOICES) -->
+    <div id="question-modal" class="fixed inset-0 bg-slate-950/85 backdrop-blur-md flex items-center justify-center z-50 p-4 hidden">
+        <div class="bg-gradient-to-b from-slate-900 to-indigo-950 rounded-3xl p-6 md:p-8 border border-indigo-500/30 max-w-2xl w-full text-center shadow-2xl relative overflow-hidden transform scale-95 transition-transform duration-300" id="question-modal-box">
+            <!-- Decorative Elements -->
+            <div class="absolute top-0 right-0 p-8 text-[12rem] text-indigo-500/5 font-bold select-none pointer-events-none">A-D</div>
+            
+            <div class="mb-4">
+                <span class="bg-indigo-500/20 text-indigo-300 px-4 py-1.5 rounded-full text-xs font-semibold tracking-wider uppercase">
+                    🌦️ Weather Question Card
+                </span>
+            </div>
+            
+            <!-- Large Emoji Display -->
+            <div id="question-emoji" class="text-6xl md:text-7xl my-4 animate-bounce">☀️</div>
+
+            <p id="question-prompt" class="text-slate-400 text-xs font-semibold tracking-wide mb-1 uppercase">What is the weather like?</p>
+            <h3 id="question-text" class="text-lg md:text-xl font-bold text-white mb-6">"Today is windy."</h3>
+
+            <!-- 4 Options (Answers in 2x2 grid) -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mb-6">
+                <button onclick="submitAnswer('A')" id="option-a-btn" class="w-full bg-slate-800/80 hover:bg-indigo-600 border border-slate-700 hover:border-indigo-500 text-left p-3.5 rounded-xl text-sm md:text-base font-semibold transition-all duration-200 flex items-center gap-3">
+                    <span class="w-8 h-8 rounded-lg bg-indigo-500/20 flex items-center justify-center text-indigo-300 font-bold shrink-0">A</span>
+                    <span id="text-option-a">Option A</span>
+                </button>
+                <button onclick="submitAnswer('B')" id="option-b-btn" class="w-full bg-slate-800/80 hover:bg-indigo-600 border border-slate-700 hover:border-indigo-500 text-left p-3.5 rounded-xl text-sm md:text-base font-semibold transition-all duration-200 flex items-center gap-3">
+                    <span class="w-8 h-8 rounded-lg bg-indigo-500/20 flex items-center justify-center text-indigo-300 font-bold shrink-0">B</span>
+                    <span id="text-option-b">Option B</span>
+                </button>
+                <button onclick="submitAnswer('C')" id="option-c-btn" class="w-full bg-slate-800/80 hover:bg-indigo-600 border border-slate-700 hover:border-indigo-500 text-left p-3.5 rounded-xl text-sm md:text-base font-semibold transition-all duration-200 flex items-center gap-3">
+                    <span class="w-8 h-8 rounded-lg bg-indigo-500/20 flex items-center justify-center text-indigo-300 font-bold shrink-0">C</span>
+                    <span id="text-option-c">Option C</span>
+                </button>
+                <button onclick="submitAnswer('D')" id="option-d-btn" class="w-full bg-slate-800/80 hover:bg-indigo-600 border border-slate-700 hover:border-indigo-500 text-left p-3.5 rounded-xl text-sm md:text-base font-semibold transition-all duration-200 flex items-center gap-3">
+                    <span class="w-8 h-8 rounded-lg bg-indigo-500/20 flex items-center justify-center text-indigo-300 font-bold shrink-0">D</span>
+                    <span id="text-option-d">Option D</span>
+                </button>
+            </div>
+
+            <!-- Timer / Footer -->
+            <div class="flex justify-between items-center text-xs text-slate-400">
+                <span>อ่านคำถามให้รอบคอบก่อนเลือกตอบ!</span>
+                <span class="text-emerald-400 font-bold"><i class="fas fa-plus-circle"></i> ตอบถูก +10 คะแนน</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- FLASHY OUTCOME MODAL (For Lucky/Unlucky/Special actions) -->
+    <div id="outcome-modal" class="fixed inset-0 bg-slate-950/90 backdrop-blur-md flex items-center justify-center z-50 p-4 hidden">
+        <div class="bg-slate-900 rounded-3xl p-6 md:p-8 max-w-md w-full text-center shadow-2xl relative overflow-hidden border transition-all duration-300" id="outcome-modal-box">
+            
+            <div class="text-8xl my-6 animate-pulse" id="outcome-emoji">🍀</div>
+            
+            <h2 id="outcome-title" class="text-3xl font-extrabold mb-3">Lucky Day!</h2>
+            <p id="outcome-desc" class="text-slate-300 text-base mb-6">คุณได้รับการ์ดสุดพิเศษเพิ่มคะแนนทันที</p>
+            
+            <button onclick="closeOutcomeModal()" class="w-full bg-slate-800 hover:bg-slate-700 border border-slate-700 py-3.5 rounded-xl font-bold transition-all text-white shadow-lg">
+                ตกลง (Next Turn)
+            </button>
+        </div>
+    </div>
+
+    <!-- WINNER MODAL (Weather Champion) -->
+    <div id="winner-modal" class="fixed inset-0 bg-slate-950/95 backdrop-blur-xl flex items-center justify-center z-50 p-4 hidden">
+        <div class="bg-gradient-to-b from-indigo-950 via-slate-900 to-slate-950 rounded-3xl p-8 md:p-12 max-w-lg w-full text-center shadow-2xl border-2 border-yellow-500 relative overflow-hidden">
+            
+            <!-- Confetti Emoji rain -->
+            <div class="absolute inset-0 pointer-events-none opacity-20 flex flex-wrap justify-around text-3xl">
+                <span>👑</span><span>🏆</span><span>✨</span><span>🌟</span><span>🌈</span><span>🎉</span>
+            </div>
+
+            <div class="w-24 h-24 bg-yellow-500/20 rounded-full flex items-center justify-center mx-auto mb-6 border border-yellow-400/30">
+                <span class="text-5xl animate-bounce">🏆</span>
+            </div>
+
+            <h1 class="text-4xl md:text-5xl font-black bg-gradient-to-r from-yellow-400 via-amber-200 to-yellow-500 bg-clip-text text-transparent mb-2">
+                WEATHER CHAMPION
+            </h1>
+            <p class="text-sm text-slate-400 tracking-wide uppercase mb-6">ผลการแข่งขันสุดท้าย</p>
+
+            <div id="winner-reveal" class="space-y-4 mb-8">
+                <!-- Winning team details injected here -->
+            </div>
+
+            <div class="grid grid-cols-2 gap-4">
+                <button onclick="resetGame()" class="w-full bg-indigo-600 hover:bg-indigo-500 py-3.5 rounded-xl font-bold transition-all text-white shadow-lg">
+                    เล่นอีกครั้ง (Play Again)
+                </button>
+                <button onclick="closeWinnerModal()" class="w-full bg-slate-800 hover:bg-slate-700 py-3.5 rounded-xl font-bold transition-all text-slate-400 shadow-lg">
+                    ดูสรุปบอร์ด
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- COPYRIGHT FOOTER -->
+    <footer class="p-3 text-center text-xs text-slate-500 glass-panel mt-4">
+        &copy; 2026 AR Weather Bomb Battle: Choose Your Card! | ออกแบบขึ้นเพื่อการเรียนรู้อย่างสร้างสรรค์
+    </footer>
+
+    <!-- INJECT JS - ALL GAME LOGIC -->
+    <script>
+        // ==========================================
+        // 1. GAME DATA & SETTINGS (25 Questions with 4 Choices)
+        // ==========================================
+        const QUESTIONS_DB = [
+            { id: 1, type: "Q", emoji: "☀️", question: "What is the weather like?", text: "Choose the correct sentence.", optionA: "It is rainy.", optionB: "It is sunny.", optionC: "It is snowy.", optionD: "It is cloudy.", correct: "B" },
+            { id: 2, type: "Q", emoji: "🌧️", question: "Choose the correct word for the picture.", text: "It is heavily falling from the clouds.", optionA: "Snowy", optionB: "Sunny", optionC: "Rainy", optionD: "Foggy", correct: "C" },
+            { id: 3, type: "Q", emoji: "🌬️", question: "Complete the sentence:", text: "Today is really ____. Let's fly a kite!", optionA: "windy", optionB: "play", optionC: "school", optionD: "happy", correct: "A" },
+            { id: 4, type: "Q", emoji: "❄️", question: "What is the weather like?", text: "When we see snowflakes...", optionA: "It is hot.", optionB: "It is warm.", optionC: "It is sunny.", optionD: "It is cold.", correct: "D" },
+            { id: 5, type: "Q", emoji: "☁️", question: "What is the weather like?", text: "Look at the dark grey clouds.", optionA: "It is cloudy.", optionB: "It is stormy.", optionC: "It is rainy.", optionD: "It is snowy.", correct: "A" },
+            { id: 6, type: "Q", emoji: "🌦️", question: "Complete the sentence:", text: "Be careful! The road is wet because ____.", optionA: "it is sunny.", optionB: "it is raining.", optionC: "it is windy.", optionD: "it is dry.", correct: "B" },
+            { id: 7, type: "Q", emoji: "🌫️", question: "Choose the correct word for Fog.", text: "I cannot see clearly because it is ____.", optionA: "windy", optionB: "sunny", optionC: "snowy", optionD: "foggy", correct: "D" },
+            { id: 8, type: "Q", emoji: "⛄", question: "What weather is good for building a snowman?", text: "We need lots of ice and snow.", optionA: "Snowy", optionB: "Sunny", optionC: "Rainy", optionD: "Windy", correct: "A" },
+            { id: 9, type: "Q", emoji: "⛈️", question: "What is the weather like?", text: "Watch out for thunder and lightning!", optionA: "It is stormy.", optionB: "It is hot.", optionC: "It is calm.", optionD: "It is bright.", correct: "A" },
+            { id: 10, type: "Q", emoji: "🔥", question: "Choose the opposite of 'cold'.", text: "The summer sun is burning.", optionA: "warm", optionB: "cool", optionC: "hot", optionD: "freezing", correct: "C" },
+            { id: 11, type: "Q", emoji: "☀️", question: "Complete the sentence:", text: "The sun is shining brightly. It's ____.", optionA: "cloudy", optionB: "sunny", optionC: "stormy", optionD: "foggy", correct: "B" },
+            { id: 12, type: "Q", emoji: "☔", question: "Choose the correct option:", text: "I need an umbrella when it's ____.", optionA: "windy", optionB: "sunny", optionC: "snowy", optionD: "rainy", correct: "D" },
+            { id: 13, type: "Q", emoji: "🪁", question: "Complete the sentence:", text: "The wind is blowing the leaves. It is ____.", optionA: "windy", optionB: "cold", optionC: "hot", optionD: "rainy", correct: "A" },
+            { id: 14, type: "Q", emoji: "🌡️", question: "Today is 38°C! It is very ____.", text: "Check the high temperature.", optionA: "cold", optionB: "hot", optionC: "snowy", optionD: "rainy", correct: "B" },
+            { id: 15, type: "Q", emoji: "🧊", question: "Complete the sentence:", text: "The weather is below 0°C. It is very ____.", optionA: "cold", optionB: "hot", optionC: "warm", optionD: "dry", correct: "A" },
+            { id: 16, type: "Q", emoji: "🌈", question: "We can see a beautiful rainbow after the ____.", text: "Water droplets and sunlight create this color arch.", optionA: "wind", optionB: "fog", optionC: "rain", optionD: "storm", correct: "C" },
+            { id: 17, type: "Q", emoji: "🌫️", question: "What is the weather like?", text: "The air is thick with white mist.", optionA: "It is foggy.", optionB: "It is sunny.", optionC: "It is rainy.", optionD: "It is warm.", correct: "A" },
+            { id: 18, type: "Q", emoji: "⚡", question: "There is lightning and thunder. It is ____.", text: "Stay indoors during this condition.", optionA: "snowy", optionB: "sunny", optionC: "stormy", optionD: "windy", correct: "C" },
+            { id: 19, type: "Q", emoji: "☁️", question: "The sky is full of clouds. It is ____.", text: "It is going to cover the sun.", optionA: "cloudy", optionB: "windy", optionC: "rainy", optionD: "sunny", correct: "A" },
+            { id: 20, type: "Q", emoji: "🌬️", question: "Let's fly a kite because today is ____.", text: "The breeze is strong enough.", optionA: "rainy", optionB: "snowy", optionC: "foggy", optionD: "windy", correct: "D" },
+            { id: 21, type: "Q", emoji: "🧥", question: "Don't forget your jacket, it's ____ outside.", text: "You might freeze without it.", optionA: "hot", optionB: "sunny", optionC: "cold", optionD: "warm", correct: "C" },
+            { id: 22, type: "Q", emoji: "☁️", question: "We can't see the sun because of clouds. It's ____.", text: "No blue sky is visible today.", optionA: "cloudy", optionB: "sunny", optionC: "dry", optionD: "hot", correct: "A" },
+            { id: 23, type: "Q", emoji: "📝", question: "Choose the correct spelling.", text: "The general atmospheric condition is called...", optionA: "wether", optionB: "weather", optionC: "weater", optionD: "wetheir", correct: "B" },
+            { id: 24, type: "Q", emoji: "❄️", question: "It will be ____ tomorrow. Let's make ice cream!", text: "Everything will be white and frosty.", optionA: "sunny", optionB: "hot", optionC: "windy", optionD: "snowy", correct: "D" },
+            { id: 25, type: "Q", emoji: "🥵", question: "What is the weather like?", text: "I am sweating so much!", optionA: "It is hot.", optionB: "It is cold.", optionC: "It is rainy.", optionD: "It is snowy.", correct: "A" }
+        ];
+
+        const LUCKY_CARDS = [
+            { id: 26, type: "L", emoji: "☀️", name: "Sunny Day Card", desc: "รับคะแนนอบอุ่นใจเพิ่มขึ้นทันที", action: "sunny_day", val: 20 },
+            { id: 27, type: "L", emoji: "🌈", name: "Rainbow Card", desc: "สายรุ้งนำโชคเพิ่มแต้มมหาศาล", action: "rainbow", val: 30 },
+            { id: 28, type: "L", emoji: "⭐", name: "Weather Star Card", desc: "คะแนนในรอบการเปิดการ์ดนี้คูณสอง!", action: "double_score" },
+            { id: 29, type: "L", emoji: "🎁", name: "Gift Card", desc: "ของขวัญสุ่มคะแนนนำโชค", action: "gift" },
+            { id: 30, type: "L", emoji: "🔄", name: "Extra Turn Card", desc: "ลมพัดแรงได้สิทธิ์เล่นต่ออีกครั้ง!", action: "extra_turn" }
+        ];
+
+        const UNLUCKY_CARDS = [
+            { id: 31, type: "U", emoji: "⚡", name: "Lightning Bomb", desc: "โดนฟ้าผ่าสะเทือนลบ 10 แต้ม", action: "lightning", val: -10 },
+            { id: 32, type: "U", emoji: "🌪️", name: "Storm Attack", desc: "พายุพัดความสุขลดทันที 20 แต้ม", action: "storm", val: -20 },
+            { id: 33, type: "U", emoji: "🌧️", name: "Rain Delay", desc: "ฝนตกหนักต้องหยุดเล่น 1 รอบถัดไป", action: "rain_delay" },
+            { id: 34, type: "U", emoji: "❄️", name: "Freeze Card", desc: "แช่แข็งแต้มไม่มีสิทธิ์บวกคะแนน 1 รอบ", action: "freeze" },
+            { id: 35, type: "U", emoji: "🌫️", name: "Fog Card", desc: "หมอกบังตา ต้องตอบคำถามพิเศษเพิ่ม!", action: "fog_card" }
+        ];
+
+        const SPECIAL_CARDS = [
+            { id: 36, type: "S", emoji: "🛡️", name: "Weather Shield", desc: "เกราะสภาพอากาศ ป้องกันการเสียคะแนน 1 ครั้ง", action: "shield" },
+            { id: 37, type: "S", emoji: "🌪️", name: "Weather Attack", desc: "โจมตีพายุหิมะ ลดแต้มทุกทีมอื่น 10 แต้ม", action: "attack_others" },
+            { id: 38, type: "S", emoji: "🌞", name: "Super Sunny", desc: "แดดส่องสว่างจัดเต็มบวกเพิ่ม 30 แต้ม", action: "super_sunny", val: 30 },
+            { id: 39, type: "S", emoji: "🌈", name: "Rainbow Power", desc: "พลังสายรุ้ง ขโมยแต้มทีมนำสุด 15 คะแนน!", action: "rainbow_power" },
+            { id: 40, type: "S", emoji: "🌍", name: "Weather Master", desc: "ปรมาจารย์อากาศ ขโมยแต้ม 20 คะแนนจากทีมอื่น!", action: "steal_points" }
+        ];
+
+        // ==========================================
+        // 2. AUDIO SYNTHESIZER (NO EXTERNAL ASSETS)
+        // ==========================================
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+        function playSound(type) {
+            try {
+                if (audioCtx.state === 'suspended') {
+                    audioCtx.resume();
+                }
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+
+                const now = audioCtx.currentTime;
+
+                if (type === 'correct') {
+                    // Chime up
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(523.25, now); // C5
+                    osc.frequency.setValueAtTime(659.25, now + 0.1); // E5
+                    osc.frequency.setValueAtTime(783.99, now + 0.2); // G5
+                    osc.frequency.setValueAtTime(1046.50, now + 0.3); // C6
+                    gain.gain.setValueAtTime(0.2, now);
+                    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.5);
+                    osc.start(now);
+                    osc.stop(now + 0.5);
+                } else if (type === 'wrong') {
+                    // Buzz down
+                    osc.type = 'sawtooth';
+                    osc.frequency.setValueAtTime(180, now);
+                    osc.frequency.linearRampToValueAtTime(80, now + 0.3);
+                    gain.gain.setValueAtTime(0.15, now);
+                    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.3);
+                    osc.start(now);
+                    osc.stop(now + 0.35);
+                } else if (type === 'bomb' || type === 'unlucky') {
+                    // Boom noise effect
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(120, now);
+                    osc.frequency.exponentialRampToValueAtTime(30, now + 0.6);
+                    gain.gain.setValueAtTime(0.4, now);
+                    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.6);
+                    osc.start(now);
+                    osc.stop(now + 0.6);
+                } else if (type === 'lucky' || type === 'special') {
+                    // Magical sparkle
+                    osc.type = 'sine';
+                    for (let i = 0; i < 5; i++) {
+                        const noteFreq = 400 + i * 150;
+                        osc.frequency.setValueAtTime(noteFreq, now + i * 0.08);
+                    }
+                    gain.gain.setValueAtTime(0.2, now);
+                    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.5);
+                    osc.start(now);
+                    osc.stop(now + 0.5);
+                } else if (type === 'flip') {
+                    // Swish sound
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(200, now);
+                    osc.frequency.exponentialRampToValueAtTime(800, now + 0.15);
+                    gain.gain.setValueAtTime(0.1, now);
+                    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.15);
+                    osc.start(now);
+                    osc.stop(now + 0.15);
+                }
+            } catch (err) {
+                console.log("Audio synthesis blocked or unsupported yet:", err);
+            }
+        }
+
+        // ==========================================
+        // 3. GAME STATE ENGINE
+        // ==========================================
+        const TEAMS = ['blue', 'red', 'green', 'yellow'];
+        const TEAM_NAMES = {
+            blue: "🔵 Team Blue",
+            red: "🔴 Team Red",
+            green: "🟢 Team Green",
+            yellow: "🟡 Team Yellow"
+        };
+        const TEAM_CLASSES = {
+            blue: "border-blue-500 shadow-blue-500/20 text-blue-400 bg-blue-950/20",
+            red: "border-red-500 shadow-red-500/20 text-red-400 bg-red-950/20",
+            green: "border-emerald-500 shadow-emerald-500/20 text-emerald-400 bg-emerald-950/20",
+            yellow: "border-yellow-500 shadow-yellow-500/20 text-yellow-400 bg-yellow-950/20"
+        };
+
+        let currentTeamIndex = 0; // Starts with blue
+        let teamScores = { blue: 50, red: 50, green: 50, yellow: 50 };
+        let teamStatus = {
+            blue: { shield: false, doubleScore: false, freeze: false, skip: false },
+            red: { shield: false, doubleScore: false, freeze: false, skip: false },
+            green: { shield: false, doubleScore: false, freeze: false, skip: false },
+            yellow: { shield: false, doubleScore: false, freeze: false, skip: false }
+        };
+
+        let deck = [];
+        let openedCardsCount = 0;
+        let selectedCardIndex = null;
+        let activeQuestionCard = null;
+        let pendingFogQuestion = false;
+
+        // Initialize Cards Deck (Combine and shuffle)
+        function initDeck() {
+            deck = [];
+            // Merge all types of cards
+            const allSourceCards = [
+                ...QUESTIONS_DB, 
+                ...LUCKY_CARDS, 
+                ...UNLUCKY_CARDS, 
+                ...SPECIAL_CARDS
+            ];
+            
+            // Shallow copy and shuffle
+            const shuffled = allSourceCards.sort(() => Math.random() - 0.5);
+            
+            // Limit to exactly 40 cards
+            deck = shuffled.slice(0, 40);
+        }
+
+        // Generate Board HTML
+        function renderBoard() {
+            const grid = document.getElementById("cards-grid");
+            grid.innerHTML = "";
+
+            deck.forEach((card, index) => {
+                const cardEl = document.createElement("div");
+                cardEl.className = "weather-card h-24 md:h-28 w-full cursor-pointer relative";
+                cardEl.id = `card-wrapper-${index}`;
+                cardEl.setAttribute("onclick", `onCardClick(${index})`);
+
+                // Create inner flip structures
+                cardEl.innerHTML = `
+                    <div class="card-inner w-full h-full relative" id="card-inner-${index}">
+                        <!-- CARD FRONT (FACE DOWN - Mystery Weather) -->
+                        <div class="card-front w-full h-full rounded-2xl border-2 border-slate-700 bg-slate-900/90 flex flex-col items-center justify-center shadow-lg hover:border-indigo-400 hover:scale-105 transition-all duration-200">
+                            <span class="text-xs font-bold text-indigo-400/80 mb-1">AR CARD</span>
+                            <span class="text-3xl font-extrabold text-white">?</span>
+                            <span class="text-[10px] text-slate-500 mt-1">#${index+1}</span>
+                        </div>
+                        
+                        <!-- CARD BACK (REVEALED TYPE) -->
+                        <div class="card-back w-full h-full rounded-2xl border-2 bg-slate-950 flex flex-col items-center justify-center shadow-inner relative overflow-hidden" id="card-back-side-${index}">
+                            <!-- Background pattern of card type injected upon reveal -->
+                        </div>
+                    </div>
+                `;
+                grid.appendChild(cardEl);
+            });
+        }
+
+        // Render scores & state indicators
+        function updateScoresUI() {
+            TEAMS.forEach(team => {
+                const scoreVal = teamScores[team];
+                document.getElementById(`score-${team}`).innerText = scoreVal;
+
+                // Active Team styling Highlight
+                const teamContainer = document.getElementById(`team-card-${team}`);
+                if (TEAMS[currentTeamIndex] === team) {
+                    teamContainer.className = `flex items-center justify-between p-3.5 rounded-xl border-2 border-indigo-400 bg-indigo-950/40 shadow-xl shadow-indigo-500/10 scale-105 duration-300 transform`;
+                } else {
+                    teamContainer.className = `flex items-center justify-between p-3.5 rounded-xl border border-slate-800 bg-slate-950/20 hover:bg-slate-900/40 duration-200`;
+                }
+
+                // Shield visibility status
+                const shieldBadge = document.getElementById(`shield-${team}`);
+                if (teamStatus[team].shield) {
+                    shieldBadge.classList.remove("hidden");
+                } else {
+                    shieldBadge.classList.add("hidden");
+                }
+            });
+
+            // Update Header Display
+            const curTeam = TEAMS[currentTeamIndex];
+            const currentTeamDisplay = document.getElementById("current-team-display");
+            currentTeamDisplay.innerText = TEAM_NAMES[curTeam];
+            
+            // Adjust current team banner color
+            const banner = document.getElementById("turn-banner");
+            banner.className = `p-5 rounded-2xl border-2 transition-all duration-300 text-center glass-panel shadow-2xl relative overflow-hidden ${TEAM_CLASSES[curTeam]}`;
+        }
+
+        // Append notification log
+        function addLog(message) {
+            const container = document.getElementById("logs-container");
+            const logEntry = document.createElement("div");
+            logEntry.className = "py-1 border-b border-slate-900 leading-relaxed text-slate-300 last:border-0";
+            logEntry.innerHTML = message;
+            container.appendChild(logEntry);
+            
+            // Scroll to bottom
+            container.scrollTop = container.scrollHeight;
+        }
+
+        // Next turn calculator
+        function moveToNextTurn() {
+            // Check win condition (All cards opened)
+            if (openedCardsCount >= 40) {
+                endGame();
+                return;
+            }
+
+            // Simple cycle to next team
+            currentTeamIndex = (currentTeamIndex + 1) % 4;
+            const nextTeam = TEAMS[currentTeamIndex];
+
+            // If team is skipped (Rain Delay)
+            if (teamStatus[nextTeam].skip) {
+                teamStatus[nextTeam].skip = false;
+                addLog(`<span class="text-rose-400 font-bold">${TEAM_NAMES[nextTeam]}</span> โดนข้ามเทิร์น (Rain Delay skipped)`);
+                moveToNextTurn(); // Cycle again
+                return;
+            }
+
+            updateScoresUI();
+        }
+
+        // Modifying scores safely with modifiers (Shield, Star, Freeze)
+        function modifyTeamScore(team, amount, logPrefix = "") {
+            const status = teamStatus[team];
+
+            if (amount < 0) {
+                // If losing score, check shield
+                if (status.shield) {
+                    status.shield = false;
+                    addLog(`🛡️ <span class="text-sky-300 font-semibold">${TEAM_NAMES[team]}</span> ใช้โล่ป้องกันคะแนนลดไว้ได้สำเร็จ!`);
+                    playSound('special');
+                    return;
+                }
+            }
+
+            // If frozen, no changes this turn
+            if (status.freeze) {
+                status.freeze = false; // consume
+                addLog(`❄️ <span class="text-cyan-300 font-semibold">${TEAM_NAMES[team]}</span> แช่แข็งอยู่อารมณ์เย็น คะแนนไม่ขยับ!`);
+                return;
+            }
+
+            // Double positive gains if active Weather Star
+            let finalAmount = amount;
+            if (amount > 0 && status.doubleScore) {
+                finalAmount = amount * 2;
+                status.doubleScore = false; // consume
+                logPrefix = `⭐ [Double Score x2] ${logPrefix}`;
+            }
+
+            teamScores[team] = Math.max(0, teamScores[team] + finalAmount);
+            
+            // Visual floating feedback or color logs
+            const sign = finalAmount >= 0 ? `+${finalAmount}` : `${finalAmount}`;
+            const colorClass = finalAmount >= 0 ? "text-emerald-400" : "text-rose-400";
+            addLog(`${logPrefix} <span class="${colorClass} font-bold">${TEAM_NAMES[team]} ได้รับ ${sign} คะแนน (รวม: ${teamScores[team]})</span>`);
+        }
+
+        // ==========================================
+        // 4. INTERACTION & CARD DISPATCHER
+        // ==========================================
+        function onCardClick(index) {
+            const cardInner = document.getElementById(`card-inner-${index}`);
+            const cardBack = document.getElementById(`card-back-side-${index}`);
+            
+            // Check if already opened
+            if (cardInner.classList.contains("card-flipped")) {
+                return; 
+            }
+
+            selectedCardIndex = index;
+            const cardData = deck[index];
+            openedCardsCount++;
+
+            // Handle Card Flipping Sound & Animation
+            playSound('flip');
+            cardInner.classList.add("card-flipped");
+
+            // Apply different design based on type
+            let typeColorClass = "border-indigo-400 bg-indigo-950";
+            if (cardData.type === 'L') typeColorClass = "border-emerald-500 bg-gradient-to-br from-emerald-950 to-teal-900";
+            if (cardData.type === 'U') typeColorClass = "border-rose-500 bg-gradient-to-br from-rose-950 to-red-950";
+            if (cardData.type === 'S') typeColorClass = "border-purple-500 bg-gradient-to-br from-purple-950 to-indigo-950";
+
+            cardBack.className = `card-back w-full h-full rounded-2xl border-2 flex flex-col items-center justify-center p-2 relative text-center ${typeColorClass}`;
+            cardBack.innerHTML = `
+                <span class="text-2xl">${cardData.emoji}</span>
+                <span class="text-[10px] font-bold tracking-wider text-white/70 uppercase mt-1">${cardData.type === 'Q' ? 'Question' : cardData.type === 'L' ? 'Lucky' : cardData.type === 'U' ? 'Unlucky' : 'Special'}</span>
+                <span class="text-[9px] text-slate-400 leading-tight block mt-0.5 max-w-[80px] truncate">${cardData.name || 'Answer Card'}</span>
+            `;
+
+            // Action dispatcher based on Card Type
+            setTimeout(() => {
+                dispatchCardAction(cardData);
+            }, 600);
+        }
+
+        function dispatchCardAction(card) {
+            const activeTeam = TEAMS[currentTeamIndex];
+
+            if (card.type === "Q") {
+                // Show Question Dialog
+                activeQuestionCard = card;
+                showQuestionModal(card);
+            } else if (card.type === "L") {
+                // LUCKY CARDS
+                playSound('lucky');
+                
+                if (card.action === "sunny_day" || card.action === "rainbow") {
+                    modifyTeamScore(activeTeam, card.val, `🍀 การ์ดแห่งโชค! ${card.name}`);
+                    showOutcomeModal(card.emoji, card.name, `${card.desc} คะแนนพุ่งขึ้น ${card.val} แต้ม!`);
+                } else if (card.action === "double_score") {
+                    teamStatus[activeTeam].doubleScore = true;
+                    showOutcomeModal(card.emoji, card.name, `${card.desc} คะแนนบวกครั้งหน้าจะได้รับการคูณ 2!`);
+                } else if (card.action === "gift") {
+                    const randomPoints = Math.floor(Math.random() * 41) + 10; // 10 to 50
+                    modifyTeamScore(activeTeam, randomPoints, `🎁 การ์ดของขวัญลมพัดสุ่มแต้ม`);
+                    showOutcomeModal(card.emoji, card.name, `${card.desc} สุ่มได้ +${randomPoints} คะแนน!`);
+                } else if (card.action === "extra_turn") {
+                    showOutcomeModal(card.emoji, card.name, `${card.desc} พายุสายฟ้าส่งความสุข ได้สิทธิ์เล่นอีกตา!`);
+                    return; // skip moveToNextTurn()
+                }
+                
+                setTimeout(() => { moveToNextTurn(); }, 100);
+            } else if (card.type === "U") {
+                // UNLUCKY CARDS
+                playSound('unlucky');
+
+                if (card.action === "lightning" || card.action === "storm") {
+                    modifyTeamScore(activeTeam, card.val, `💣 ย่ำแย่เจอระเบิดภัยพิบัติ! ${card.name}`);
+                    showOutcomeModal("💥", `${card.name}!`, `${card.desc} ติดลมบกพร่องลบ ${Math.abs(card.val)} แต้ม`);
+                } else if (card.action === "rain_delay") {
+                    teamStatus[activeTeam].skip = true;
+                    showOutcomeModal(card.emoji, card.name, `${card.desc} รอบการเล่นถัดไปของคุณจะโดนข้ามไปเลย!`);
+                } else if (card.action === "freeze") {
+                    teamStatus[activeTeam].freeze = true;
+                    showOutcomeModal(card.emoji, card.name, `${card.desc} อุณหภูมิต่ำแช่แข็ง รอบหน้าของคุณจะทำอะไรคะแนนก็ไม่ขึ้น!`);
+                } else if (card.action === "fog_card") {
+                    // Triggers extra weather question immediately
+                    pendingFogQuestion = true;
+                    showOutcomeModal("🌫️", "Fog Card (หมอกลงจัด)", "หมอกบังตากลบทางเดิน ต้องตอบคำถามกู้ทางสภาพอากาศเพิ่มทันทีเพื่อหลีกเลี่ยงการโดนทำโทษ!");
+                    return; // Managed inside modal dismiss
+                }
+
+                setTimeout(() => { moveToNextTurn(); }, 100);
+            } else if (card.type === "S") {
+                // SPECIAL CARDS
+                playSound('special');
+
+                if (card.action === "shield") {
+                    teamStatus[activeTeam].shield = true;
+                    showOutcomeModal(card.emoji, card.name, `${card.desc} ปกป้องจากความหนาวเหน็บและระเบิดความเสียแต้ม!`);
+                } else if (card.action === "attack_others") {
+                    TEAMS.forEach(team => {
+                        if (team !== activeTeam) {
+                            modifyTeamScore(team, -10, `🌪️ โดนสกิลพายุหิมะจาก ${TEAM_NAMES[activeTeam]}`);
+                        }
+                    });
+                    showOutcomeModal(card.emoji, card.name, `${card.desc} ปล่อยพายุหิมะแกล้งลบ 10 แต้มจากทีมคู่แข่งทุกคน!`);
+                } else if (card.action === "super_sunny") {
+                    modifyTeamScore(activeTeam, card.val, `🌞 โคตรแสงอาทิตย์แผดเผาเพิ่มแต้ม`);
+                    showOutcomeModal(card.emoji, card.name, `${card.desc} ร้อนแรงแรงแดดขยายบวกเพิ่ม 30 แต้มทันที!`);
+                } else if (card.action === "rainbow_power") {
+                    let leadTeam = TEAMS.find(t => t !== activeTeam) || 'blue';
+                    TEAMS.forEach(t => {
+                        if (t !== activeTeam && teamScores[t] > teamScores[leadTeam]) {
+                            leadTeam = t;
+                        }
+                    });
+                    const stolen = Math.min(15, teamScores[leadTeam]);
+                    modifyTeamScore(leadTeam, -stolen, `🌈 โดนขโมยพลังสายรุ้งโดย ${TEAM_NAMES[activeTeam]}`);
+                    modifyTeamScore(activeTeam, stolen, `🌈 ขโมยสายรุ้งสำเร็จ`);
+                    showOutcomeModal(card.emoji, card.name, `${card.desc} ดึงพลังรุ้งมาจาก ${TEAM_NAMES[leadTeam]} ได้มา ${stolen} แต้ม!`);
+                } else if (card.action === "steal_points") {
+                    let others = TEAMS.filter(t => t !== activeTeam);
+                    let target = others[Math.floor(Math.random() * others.length)];
+                    const stolen = Math.min(20, teamScores[target]);
+                    
+                    modifyTeamScore(target, -stolen, `🌍 มหาอำนาจอากาศช่วงชิงโดย ${TEAM_NAMES[activeTeam]}`);
+                    modifyTeamScore(activeTeam, stolen, `🌍 ขโมยแต้มสำเร็จ`);
+                    showOutcomeModal(card.emoji, card.name, `${card.desc} โคลนพายุหมุนขโมยมาจาก ${TEAM_NAMES[target]} สะสมแต้ม ${stolen} คะแนน!`);
+                }
+
+                setTimeout(() => { moveToNextTurn(); }, 100);
+            }
+        }
+
+        // ==========================================
+        // 5. MODAL LOGIC (QUESTIONS & ACTIONS)
+        // ==========================================
+        function showQuestionModal(card) {
+            const modal = document.getElementById("question-modal");
+            const box = document.getElementById("question-modal-box");
+            
+            document.getElementById("question-emoji").innerText = card.emoji;
+            document.getElementById("question-prompt").innerText = card.question;
+            document.getElementById("question-text").innerText = card.text;
+            
+            // Populate 4 options
+            document.getElementById("text-option-a").innerText = card.optionA;
+            document.getElementById("text-option-b").innerText = card.optionB;
+            document.getElementById("text-option-c").innerText = card.optionC;
+            document.getElementById("text-option-d").innerText = card.optionD;
+
+            // Reset classes back to neutral state for all 4 buttons
+            const defaultBtnClass = "w-full bg-slate-800/80 hover:bg-indigo-600 border border-slate-700 hover:border-indigo-500 text-left p-3.5 rounded-xl text-sm md:text-base font-semibold transition-all duration-200 flex items-center gap-3";
+            document.getElementById("option-a-btn").className = defaultBtnClass;
+            document.getElementById("option-b-btn").className = defaultBtnClass;
+            document.getElementById("option-c-btn").className = defaultBtnClass;
+            document.getElementById("option-d-btn").className = defaultBtnClass;
+
+            modal.classList.remove("hidden");
+            setTimeout(() => { box.classList.remove("scale-95"); box.classList.add("scale-100"); }, 10);
+        }
+
+        function submitAnswer(choice) {
+            const activeTeam = TEAMS[currentTeamIndex];
+            const isCorrect = choice === activeQuestionCard.correct;
+            
+            // Get all buttons elements
+            const btnMap = {
+                'A': document.getElementById("option-a-btn"),
+                'B': document.getElementById("option-b-btn"),
+                'C': document.getElementById("option-c-btn"),
+                'D': document.getElementById("option-d-btn")
+            };
+
+            const correctBtn = btnMap[activeQuestionCard.correct];
+            const selectedBtn = btnMap[choice];
+
+            if (isCorrect) {
+                playSound('correct');
+                // Highlight Selected Correct Button
+                selectedBtn.className = "w-full bg-emerald-600 border-2 border-emerald-400 text-white p-3.5 rounded-xl text-sm md:text-base font-semibold flex items-center gap-3 shadow-lg shadow-emerald-500/20";
+                modifyTeamScore(activeTeam, 10, `✅ ตอบถูกสถิติภูมิอากาศ!`);
+            } else {
+                playSound('wrong');
+                // Highlight Selected Wrong Button & Show Correct Button
+                selectedBtn.className = "w-full bg-rose-600 border-2 border-rose-400 text-white p-3.5 rounded-xl text-sm md:text-base font-semibold flex items-center gap-3 shadow-lg shadow-rose-500/20";
+                correctBtn.className = "w-full bg-emerald-600 border-2 border-emerald-400 text-white p-3.5 rounded-xl text-sm md:text-base font-semibold flex items-center gap-3 shadow-lg shadow-emerald-500/20";
+                
+                modifyTeamScore(activeTeam, 0, `❌ ตอบผิดเรื่องฟ้าฝน! คำตอบคือข้อ ${activeQuestionCard.correct}`);
+            }
+
+            // Close dialog after showing feedback briefly
+            setTimeout(() => {
+                document.getElementById("question-modal").classList.add("hidden");
+                moveToNextTurn();
+            }, 1500);
+        }
+
+        // Action Outcome Modal
+        function showOutcomeModal(emoji, title, desc, borderClass = "border-indigo-500") {
+            const modal = document.getElementById("outcome-modal");
+            const box = document.getElementById("outcome-modal-box");
+
+            document.getElementById("outcome-emoji").innerText = emoji;
+            document.getElementById("outcome-title").innerText = title;
+            document.getElementById("outcome-desc").innerText = desc;
+            
+            box.className = `bg-slate-900 rounded-3xl p-6 md:p-8 max-w-md w-full text-center shadow-2xl relative overflow-hidden border-2 ${borderClass} transition-all duration-300`;
+
+            modal.classList.remove("hidden");
+        }
+
+        function closeOutcomeModal() {
+            document.getElementById("outcome-modal").classList.add("hidden");
+            
+            if (pendingFogQuestion) {
+                pendingFogQuestion = false;
+                // Launch a random weather question as challenge
+                const randomQ = QUESTIONS_DB[Math.floor(Math.random() * QUESTIONS_DB.length)];
+                activeQuestionCard = randomQ;
+                showQuestionModal(randomQ);
+            }
+        }
+
+        // Winner Championship
+        function endGame() {
+            const modal = document.getElementById("winner-modal");
+            const reveal = document.getElementById("winner-reveal");
+            
+            // Sort teams based on final scores
+            let sortedTeams = [...TEAMS].sort((a, b) => teamScores[b] - teamScores[a]);
+            let winnerTeam = sortedTeams[0];
+
+            reveal.innerHTML = "";
+            sortedTeams.forEach((team, index) => {
+                const isWinner = index === 0;
+                reveal.innerHTML += `
+                    <div class="flex items-center justify-between p-4 rounded-2xl ${isWinner ? 'bg-yellow-500/10 border-2 border-yellow-400/50' : 'bg-slate-900/60 border border-slate-800'}">
+                        <div class="flex items-center gap-3">
+                            <span class="text-xl font-black text-slate-400 w-6">${index + 1}st</span>
+                            <span class="font-bold text-lg text-white">${TEAM_NAMES[team]}</span>
+                        </div>
+                        <span class="text-2xl font-extrabold ${isWinner ? 'text-yellow-400' : 'text-slate-300'}">${teamScores[team]} pts</span>
+                    </div>
+                `;
+            });
+
+            modal.classList.remove("hidden");
+            playSound('lucky');
+        }
+
+        function closeWinnerModal() {
+            document.getElementById("winner-modal").classList.add("hidden");
+        }
+
+        function resetGame() {
+            currentTeamIndex = 0;
+            teamScores = { blue: 50, red: 50, green: 50, yellow: 50 };
+            teamStatus = {
+                blue: { shield: false, doubleScore: false, freeze: false, skip: false },
+                red: { shield: false, doubleScore: false, freeze: false, skip: false },
+                green: { shield: false, doubleScore: false, freeze: false, skip: false },
+                yellow: { shield: false, doubleScore: false, freeze: false, skip: false },
+            };
+            openedCardsCount = 0;
+            selectedCardIndex = null;
+            activeQuestionCard = null;
+            pendingFogQuestion = false;
+            
+            document.getElementById("logs-container").innerHTML = `<div class="text-gray-400 italic">บอร์ดเริ่มกระดานใหม่แล้ว! เลือกการ์ดใบแรกได้เลย...</div>`;
+            
+            initDeck();
+            renderBoard();
+            updateScoresUI();
+            
+            document.getElementById("winner-modal").classList.add("hidden");
+            document.getElementById("question-modal").classList.add("hidden");
+            document.getElementById("outcome-modal").classList.add("hidden");
+        }
+
+        // ==========================================
+        // 6. WEBCAM & AR HAND GESTURE DETECTION (MEDIAPIPE)
+        // ==========================================
+        let videoElement = document.getElementById("webcam");
+        let canvasElement = document.getElementById("hand-canvas");
+        let canvasCtx = canvasElement.getContext("2d");
+        let cursorElement = document.getElementById("gesture-cursor");
+
+        let handsTracker = null;
+        let isCameraActive = false;
+
+        async function initARCamera() {
+            document.getElementById("camera-status-text").innerText = "กำลังเข้าถึงกล้องหน้า...";
+            
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { width: 640, height: 480, facingMode: "user" }
+                });
+                videoElement.srcObject = stream;
+                isCameraActive = true;
+                
+                document.getElementById("camera-status-dot").className = "w-2.5 h-2.5 bg-green-500 rounded-full animate-pulse";
+                document.getElementById("camera-status-text").innerText = "เปิดกล้องแล้ว (โหมดตรวจจับมือพร้อม)";
+                
+                // Initialize MediaPipe Hands Tracker
+                startMediaPipeTracker();
+            } catch (err) {
+                console.error("Camera access failed: ", err);
+                document.getElementById("camera-status-dot").className = "w-2.5 h-2.5 bg-yellow-500 rounded-full";
+                document.getElementById("camera-status-text").innerText = "ปฏิเสธสิทธิ์กล้อง (สลับเป็นระบบสัมผัสธรรมดา)";
+            }
+        }
+
+        function startMediaPipeTracker() {
+            handsTracker = new Hands({
+                locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+            });
+
+            handsTracker.setOptions({
+                maxNumHands: 1,
+                modelComplexity: 1,
+                minDetectionConfidence: 0.5,
+                minTrackingConfidence: 0.5
+            });
+
+            handsTracker.onResults(onHandResults);
+
+            const camera = new Camera(videoElement, {
+                onFrame: async () => {
+                    if (isCameraActive) {
+                        await handsTracker.send({ image: videoElement });
+                    }
+                },
+                width: 640,
+                height: 480
+            });
+            camera.start();
+        }
+
+        let smoothX = 0;
+        let smoothY = 0;
+        const smoothingFactor = 0.3; 
+        let isSelectionActive = false;
+        let hoverStartTime = 0;
+        let lastTargetedCard = null;
+
+        function onHandResults(results) {
+            const containerWidth = videoElement.parentElement.clientWidth;
+            const containerHeight = videoElement.parentElement.clientHeight;
+            canvasElement.width = containerWidth;
+            canvasElement.height = containerHeight;
+
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+                
+                // Track Index finger tip (landmark index 8)
+                const indexTip = landmarks[8];
+                const indexX = (1 - indexTip.x) * containerWidth; 
+                const indexY = indexTip.y * containerHeight;
+
+                smoothX = smoothX + (indexX - smoothX) * smoothingFactor;
+                smoothY = smoothY + (indexY - smoothY) * smoothingFactor;
+
+                // Display Cursor
+                cursorElement.style.opacity = "1";
+                cursorElement.style.left = `${smoothX}px`;
+                cursorElement.style.top = `${smoothY}px`;
+
+                drawAROverlays(landmarks, canvasCtx, containerWidth, containerHeight);
+
+                const gesture = evaluateGesture(landmarks);
+                handleGestureAction(gesture, smoothX, smoothY);
+            } else {
+                cursorElement.style.opacity = "0";
+            }
+            canvasCtx.restore();
+        }
+
+        function drawAROverlays(landmarks, ctx, width, height) {
+            ctx.fillStyle = "#10b981";
+            ctx.strokeStyle = "rgba(16, 185, 129, 0.5)";
+            ctx.lineWidth = 2;
+
+            const connections = [
+                [0, 1, 2, 3, 4], // Thumb
+                [0, 5, 6, 7, 8], // Index
+                [0, 9, 10, 11, 12], // Middle
+                [0, 13, 14, 15, 16], // Ring
+                [0, 17, 18, 19, 20] // Pinky
+            ];
+
+            connections.forEach(jointGroup => {
+                ctx.beginPath();
+                for (let i = 0; i < jointGroup.length; i++) {
+                    const pt = landmarks[jointGroup[i]];
+                    const x = (1 - pt.x) * width;
+                    const y = pt.y * height;
+                    if (i === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
+                }
+                ctx.stroke();
+            });
+
+            const tip = landmarks[8];
+            ctx.beginPath();
+            ctx.arc((1 - tip.x) * width, tip.y * height, 8, 0, 2 * Math.PI);
+            ctx.fillStyle = "#fbbf24";
+            ctx.fill();
+        }
+
+        function evaluateGesture(landmarks) {
+            const getDistance = (pt1, pt2) => Math.hypot(pt1.x - pt2.x, pt1.y - pt2.y);
+            
+            const isIndexExtended = getDistance(landmarks[8], landmarks[5]) > 0.12;
+            const isMiddleExtended = getDistance(landmarks[12], landmarks[9]) > 0.12;
+            const isRingExtended = getDistance(landmarks[16], landmarks[13]) > 0.12;
+            const isPinkyExtended = getDistance(landmarks[20], landmarks[17]) > 0.12;
+
+            // Fist: No fingers extended
+            if (!isIndexExtended && !isMiddleExtended && !isRingExtended && !isPinkyExtended) {
+                return "FIST";
+            }
+            // Pointer: Only index extended
+            if (isIndexExtended && !isMiddleExtended && !isRingExtended) {
+                return "POINTER";
+            }
+            // Open Hand: Most fingers extended
+            if (isIndexExtended && isMiddleExtended && isRingExtended && isPinkyExtended) {
+                return "OPEN";
+            }
+            return "UNKNOWN";
+        }
+
+        function handleGestureAction(gesture, px, py) {
+            if (gesture === "POINTER") {
+                const cards = document.querySelectorAll(".weather-card");
+                let foundCard = null;
+
+                cards.forEach(card => {
+                    const rect = card.getBoundingClientRect();
+                    const containerRect = videoElement.parentElement.getBoundingClientRect();
+
+                    const cardLeft = rect.left - containerRect.left;
+                    const cardRight = rect.right - containerRect.left;
+                    const cardTop = rect.top - containerRect.top;
+                    const cardBottom = rect.bottom - containerRect.top;
+
+                    if (px >= cardLeft && px <= cardRight && py >= cardTop && py <= cardBottom) {
+                        foundCard = card;
+                    }
+                });
+
+                if (foundCard) {
+                    const cardIdAttr = foundCard.id;
+                    const cardIndex = parseInt(cardIdAttr.split("-")[2]);
+                    
+                    if (lastTargetedCard !== cardIndex) {
+                        if (lastTargetedCard !== null) {
+                            const prev = document.getElementById(`card-wrapper-${lastTargetedCard}`);
+                            if (prev) prev.classList.remove("scale-110", "ring-4", "ring-yellow-400");
+                        }
+                        
+                        lastTargetedCard = cardIndex;
+                        hoverStartTime = Date.now();
+                        foundCard.classList.add("scale-110", "ring-4", "ring-yellow-400");
+                        playSound('flip');
+                    }
+                } else {
+                    if (lastTargetedCard !== null) {
+                        const prev = document.getElementById(`card-wrapper-${lastTargetedCard}`);
+                        if (prev) prev.classList.remove("scale-110", "ring-4", "ring-yellow-400");
+                        lastTargetedCard = null;
+                    }
+                }
+            } else if (gesture === "FIST") {
+                if (lastTargetedCard !== null) {
+                    onCardClick(lastTargetedCard);
+                    lastTargetedCard = null;
+                }
+            } else if (gesture === "OPEN") {
+                const qModal = document.getElementById("question-modal");
+                if (!qModal.classList.contains("hidden")) {
+                    qModal.classList.add("hidden");
+                    moveToNextTurn();
+                }
+            }
+        }
+
+        // ==========================================
+        // 7. INITIALIZE PAGE
+        // ==========================================
+        window.onload = function() {
+            resetGame();
+        };
+    </script>
+</body>
+</html>
+
